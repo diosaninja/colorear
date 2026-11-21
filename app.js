@@ -59,15 +59,46 @@ function transaction(action,mode='readonly',storeName='drawings'){
     tx.onerror=()=>reject(tx.error);
   });
 }
+// Safari en iPad a veces falla al guardar Blobs en IndexedDB ("Error preparing Blob").
+// Guardamos las imágenes como ArrayBuffer, que Safari almacena sin problemas.
+async function encodeRecord(record){
+  const out={};
+  for(const [key,value] of Object.entries(record)){
+    out[key]=value instanceof Blob?{__blob:true,type:value.type,data:await value.arrayBuffer()}:value;
+  }
+  return out;
+}
+function decodeRecord(record){
+  if(!record)return record;
+  const out={};
+  for(const [key,value] of Object.entries(record)){
+    out[key]=value&&value.__blob?new Blob([value.data],{type:value.type}):value;
+  }
+  return out;
+}
+function storageMessage(error){
+  const name=error?.name||'';
+  if(name==='QuotaExceededError'||/quota|space|espacio/i.test(error?.message||''))
+    return 'No hay espacio suficiente para guardar. Libera espacio en el iPad o vacía la papelera.';
+  return 'No se pudo guardar. Tu dibujo sigue abierto.';
+}
 async function put(drawing){
-  await transaction(store=>store.put(drawing),'readwrite');
+  const stored=await encodeRecord(drawing);
+  try{
+    await transaction(store=>store.put(stored),'readwrite');
+  }catch(error){
+    console.warn('Reintentando guardado',error);
+    try{db.close();}catch{}
+    db=await openDB();
+    await transaction(store=>store.put(stored),'readwrite');
+  }
   const index=drawings.findIndex(item=>item.id===drawing.id);
   if(index<0)drawings.push(drawing);
   else drawings[index]=drawing;
 }
 function safe(action){
   return async (...args)=>{
-    try{await action(...args);}catch(error){console.error(error);toast('No se pudo completar la operación.');}
+    try{await action(...args);}catch(error){console.error(error);toast(error?.name==='QuotaExceededError'?storageMessage(error):'No se pudo completar la operación.');}
   };
 }
 function image(source){
@@ -298,7 +329,7 @@ function scheduleSave(){
     if(active?.id===target.id && saveQueue===tail)$('saved').textContent='Guardado en este dispositivo';
   },error=>{
     console.error(error);
-    if(active?.id===target.id && saveQueue===tail){savingFailed=true;$('saved').textContent='Error al guardar';toast('No se pudo guardar. Tu dibujo sigue abierto.');}
+    if(active?.id===target.id && saveQueue===tail){savingFailed=true;$('saved').textContent='Error al guardar';toast(storageMessage(error));}
   });
   const tail=saveQueue;
 }
@@ -812,7 +843,9 @@ paintSwatches();
 $('import').disabled=true;
 (async()=>{
   db=await openDB();
+  if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{});
   [drawings,folders]=await Promise.all([transaction(store=>store.getAll()),transaction(store=>store.getAll(),'readonly','folders')]);
+  drawings=drawings.map(decodeRecord);
   refreshFolders();
   $('manageCollections').disabled=false;
   $('import').disabled=false;

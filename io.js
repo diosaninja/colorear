@@ -148,9 +148,10 @@ async function previewImport(files,{camera=false,source=null}={}){
         camera||convert?{sourcePhoto:entry.file}:{}));
       if(convert)additions.push(record(entry.title+' · contornos',await toBlob(contourCanvas(entry.base,level.value))));
     }
+    const stored=await Promise.all(additions.map(encodeRecord));
     await new Promise((resolve,reject)=>{
       const tx=db.transaction('drawings','readwrite');
-      for(const drawing of additions)tx.objectStore('drawings').add(drawing);
+      for(const drawing of stored)tx.objectStore('drawings').add(drawing);
       tx.oncomplete=resolve;
       tx.onabort=()=>reject(tx.error);
     });
