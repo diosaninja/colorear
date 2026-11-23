@@ -12,7 +12,9 @@ const colors = {
   Pastel:['#e9a5b8','#facba7','#f5db8b','#b3d4b4','#a6cddd','#beb0df','#b25370'],
   Naturaleza:['#465b43','#77965b','#b8bf80','#dfc78a','#b17c54','#785543','#587882'],
   Vibrantes:['#f23f6c','#fb8341','#ffd339','#78ba4f','#009e9f','#4d7ce8','#9555c6'],
-  Tinta:['#292332','#4b3b57','#755a80','#ad85a9','#d5afc9','#efdee9','#ffffff']
+  Tinta:['#292332','#4b3b57','#755a80','#ad85a9','#d5afc9','#efdee9','#ffffff'],
+  // Colores tradicionales: sakura, kurenai, yamabuki, moegi, ai, fuji, sumi
+  'Japón':['#fedfe1','#cb1b45','#ffb11b','#7b8d42','#0d5661','#8b81c3','#1c1c1c']
 };
 const paletteStorageKey='libreta-ninja-palettes';
 let customPalettes=loadCustomPalettes();
@@ -691,10 +693,21 @@ let recentColors=(()=>{
     return Array.isArray(data)?data.filter(hex=>/^#[0-9a-f]{6}$/i.test(hex)).slice(0,6):[];
   }catch{return [];}
 })();
+const japaneseNames={
+  '#fedfe1':'桜色 さくらいろ · sakura-iro · rosa cerezo',
+  '#cb1b45':'紅 くれない · kurenai · rojo carmesí',
+  '#ffb11b':'山吹色 やまぶきいろ · yamabuki-iro · amarillo dorado',
+  '#7b8d42':'萌黄 もえぎ · moegi · verde brote',
+  '#0d5661':'藍色 あいいろ · ai-iro · añil',
+  '#8b81c3':'藤色 ふじいろ · fuji-iro · lila glicina',
+  '#1c1c1c':'墨色 すみいろ · sumi-iro · negro tinta'
+};
 function swatchButton(hex,label){
-  const item=button('',()=>{$('color').value=hex;paintSwatches();});
+  const jp=japaneseNames[hex.toLowerCase()];
+  const item=button('',()=>{$('color').value=hex;paintSwatches();if(jp)toast(jp,2600);});
   item.className='swatch';item.style.background=hex;
-  item.setAttribute('aria-label',label+' '+hex.toUpperCase());
+  if(jp)item.title=jp;
+  item.setAttribute('aria-label',(jp||label)+' '+hex.toUpperCase());
   item.setAttribute('aria-pressed',$('color').value.toLowerCase()===hex.toLowerCase());
   return item;
 }
@@ -952,6 +965,121 @@ function refreshPaletteOptions(selected=$('palette').value){
   if([...$('palette').options].some(item=>item.value===selected))$('palette').value=selected;
   paintSwatches();
 }
+function storePalettes(next){
+  localStorage.setItem(paletteStorageKey,JSON.stringify(next));
+  customPalettes=next;
+}
+const paletteFile=Object.assign(document.createElement('input'),{type:'file',accept:'.json,application/json',hidden:true});
+document.body.append(paletteFile);
+function paletteTransfer(){
+  const box=node('div','','menu');
+  if(customPalettes.length)box.append(button('Exportar mis paletas',()=>{
+    const data={app:'colorear',tipo:'paletas',version:1,paletas:customPalettes.map(({name,colors})=>({name,colors}))};
+    const file=new File([JSON.stringify(data,null,2)],'paletas-colorear.json',{type:'application/json'});
+    $('dialog').close();
+    offerExport(file);
+  }));
+  box.append(button('Importar paletas',()=>paletteFile.click()));
+  return box;
+}
+paletteFile.onchange=async()=>{
+  const file=paletteFile.files[0];
+  paletteFile.value='';
+  if(!file)return;
+  try{
+    const data=JSON.parse(await file.text());
+    const incoming=(Array.isArray(data)?data:data.paletas||data.palettes||[])
+      .map(item=>({name:String(item?.name||'').trim().slice(0,50),
+        colors:[...new Set((Array.isArray(item?.colors)?item.colors:[]).map(hex=>String(hex).toLowerCase()).filter(hex=>/^#[0-9a-f]{6}$/.test(hex)))]}))
+      .filter(item=>item.name&&item.colors.length);
+    if(!incoming.length){toast('El archivo no contiene paletas válidas.');return;}
+    let next=[...customPalettes], added=0, merged=0;
+    for(const item of incoming){
+      const same=next.find(palette=>palette.name.toLocaleLowerCase('es')===item.name.toLocaleLowerCase('es'));
+      if(same){
+        next=next.map(palette=>palette===same?{...palette,colors:[...new Set([...palette.colors.map(hex=>hex.toLowerCase()),...item.colors])]}:palette);
+        merged++;
+      }else{
+        const name=Object.keys(colors).some(key=>key.toLocaleLowerCase('es')===item.name.toLocaleLowerCase('es'))?item.name+' (mía)':item.name;
+        next.push({id:crypto.randomUUID(),name,colors:item.colors});
+        added++;
+      }
+    }
+    storePalettes(next);
+    refreshPaletteOptions();
+    if($('dialog').open)$('dialog').close();
+    toast((added?added+(added===1?' paleta nueva':' paletas nuevas'):'')+(added&&merged?' · ':'')+(merged?merged+(merged===1?' paleta combinada':' paletas combinadas'):''));
+  }catch(error){
+    console.error(error);
+    toast('No se pudo leer el archivo de paletas.');
+  }
+};
+function managePalettes(){
+  if(!customPalettes.length){
+    const empty=node('div');
+    empty.append(node('p','Aún no tienes paletas propias. Elige un color y toca ＋ junto a los colores para crear una, o importa un archivo de paletas.'),paletteTransfer());
+    showDialog('Mis paletas',empty,null,null);
+    return;
+  }
+  const content=node('div','','palette-fields');
+  const pick=node('label','Paleta');
+  const select=document.createElement('select');
+  select.append(...customPalettes.map(palette=>option(palette.name,palette.id)));
+  if(customPalettes.some(palette=>palette.id===$('palette').value))select.value=$('palette').value;
+  pick.append(select);
+  const nameLabel=node('label','Nombre');
+  const field=document.createElement('input');
+  field.maxLength=50;field.required=true;
+  nameLabel.append(field);
+  const list=node('div','','swatch-row');
+  list.style.flexWrap='wrap';list.style.gap='10px';list.style.margin='6px 0';
+  let draft=[];
+  function renderColors(){
+    list.replaceChildren(...draft.map(hex=>{
+      const item=button('',()=>{draft=draft.filter(value=>value!==hex);renderColors();});
+      item.className='swatch';item.style.background=hex;
+      item.title='Quitar '+hex.toUpperCase();
+      item.setAttribute('aria-label','Quitar '+hex.toUpperCase());
+      return item;
+    }));
+    if(!draft.length)list.append(node('p','La paleta está vacía.'));
+    add.disabled=draft.includes($('color').value.toLowerCase());
+  }
+  const add=button('＋ Añadir el color actual',()=>{
+    const hex=$('color').value.toLowerCase();
+    if(!draft.includes(hex))draft.push(hex);
+    renderColors();
+  });
+  function load(){
+    const palette=customPalettes.find(item=>item.id===select.value);
+    field.value=palette.name;
+    draft=palette.colors.map(hex=>hex.toLowerCase());
+    renderColors();
+  }
+  select.onchange=load;
+  const remove=button('Eliminar paleta',()=>{
+    const palette=customPalettes.find(item=>item.id===select.value);
+    showDialog('¿Eliminar paleta?',node('p','«'+palette.name+'» y sus colores desaparecerán. Tus dibujos no cambian.'),'Eliminar paleta',()=>{
+      storePalettes(customPalettes.filter(item=>item.id!==palette.id));
+      refreshPaletteOptions();
+      toast('Paleta eliminada');
+    });
+  });
+  load();
+  content.append(pick,nameLabel,node('p','Toca un color para quitarlo.'),list,add,remove,document.createElement('hr'),node('p','Copia de seguridad o pasar a otro dispositivo'),paletteTransfer());
+  showDialog('Mis paletas',content,'Guardar cambios',()=>{
+    const name=field.value.trim();
+    if(!name){toast('Escribe un nombre para la paleta.');return;}
+    if(Object.keys(colors).some(key=>key.toLocaleLowerCase('es')===name.toLocaleLowerCase('es'))
+      ||customPalettes.some(item=>item.id!==select.value&&item.name.toLocaleLowerCase('es')===name.toLocaleLowerCase('es'))){
+      toast('Ya existe una paleta con ese nombre.');return;
+    }
+    storePalettes(customPalettes.map(item=>item.id===select.value?{...item,name,colors:draft}:item));
+    refreshPaletteOptions(select.value);
+    toast('Paleta «'+name+'» guardada');
+  });
+}
+$('managePalettes').onclick=()=>{if(active&&!stroke)managePalettes();};
 $('saveColor').onclick=()=>{
   if(!active||stroke)return;
   const hex=$('color').value;
