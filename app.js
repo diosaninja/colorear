@@ -126,6 +126,15 @@ function showDialog(title,content,label,submit){
   };
   if(!$('dialog').open)$('dialog').showModal();
 }
+async function removeForever(d){
+  try{await transaction(store=>store.delete(d.id),'readwrite');}
+  catch(error){try{db.close();}catch{}db=await openDB();await transaction(store=>store.delete(d.id),'readwrite');}
+  drawings=drawings.filter(item=>item.id!==d.id);
+}
+const HIDDEN_KEY='colorear.ocultos';
+function hiddenIds(){try{return JSON.parse(localStorage.getItem(HIDDEN_KEY)||'[]');}catch{return [];}}
+function setHidden(list){try{localStorage.setItem(HIDDEN_KEY,JSON.stringify(list));}catch{}}
+let showHidden=false;
 function cloneDrawing(drawing,title,blank=false){
   const {id,original,deleted,done,...rest}=drawing;
   return {...rest,id:crypto.randomUUID(),title,done:false,updated:Date.now(),...(blank?{fills:undefined,paint:undefined,thumb:undefined}:{})};
@@ -140,7 +149,9 @@ function render(){
     tab.setAttribute('aria-pressed',mode===key);
     return tab;
   }));
+  const hidden=hiddenIds();
   const library=[...drawings.slice().sort((a,b)=>b.updated-a.updated),...collection].filter(d=>{
+    if(d.original&&hidden.includes(d.id)&&!(showHidden&&mode==='original'))return false;
     if(group && group!==d.category)return false;
     if(folder && folder!==d.folderId)return false;
     if(mode==='trash')return d.deleted;
@@ -152,6 +163,16 @@ function render(){
   });
   $('count').textContent=library.length+(library.length===1?' dibujo':' dibujos');
   $('cards').replaceChildren();
+  if(mode==='trash'&&library.length){
+    const bar=node('div','','trash-bar');bar.style.cssText='grid-column:1/-1;display:flex;justify-content:flex-end';
+    const empty=button('Vaciar papelera',()=>showDialog('¿Vaciar la papelera?',node('p','Se borrarán para siempre '+library.length+(library.length===1?' dibujo':' dibujos')+'. No se puede deshacer.'),'Borrar para siempre',async()=>{for(const d of library)await removeForever(d);render();toast('Papelera vaciada');}));
+    empty.className='plain';empty.style.color='#c0392b';bar.append(empty);$('cards').append(bar);
+  }
+  if(mode==='original'&&hidden.length){
+    const bar=node('div','','hidden-bar');bar.style.cssText='grid-column:1/-1;display:flex;justify-content:flex-end';
+    const t=button(showHidden?'Ocultar los quitados':'Ver los quitados ('+hidden.length+')',()=>{showHidden=!showHidden;render();});
+    t.className='plain';bar.append(t);$('cards').append(bar);
+  }
   library.forEach(d=>{
     const card=node('article','','card');
     const picture=button('',safe(()=>d.deleted?menu(d):openEditor(d)));
@@ -188,9 +209,14 @@ function menu(d){
   const change=async patch=>{await put({...d,...patch,updated:Date.now()});render();};
   if(d.deleted){
     item('Recuperar dibujo',()=>change({deleted:false}));
+    item('Eliminar para siempre',()=>showDialog('¿Eliminar para siempre?',node('p','«'+d.title+'» se borrará definitivamente. No se puede deshacer.'),'Eliminar',async()=>{await removeForever(d);render();toast('Dibujo eliminado');}));
   } else {
     item(d.original?'Colorear una copia':'Abrir dibujo',()=>openEditor(d));
     item('Duplicar',async()=>{await put(cloneDrawing(d,d.title+' · copia'));mode='all';render();toast('Copia creada');});
+    if(d.original){
+      const hid=hiddenIds().includes(d.id);
+      item(hid?'Volver a mostrar en la galería':'Quitar de la galería',()=>{const list=hiddenIds().filter(x=>x!==d.id);if(!hid)list.push(d.id);setHidden(list);render();toast(hid?'Dibujo recuperado':'Dibujo quitado. Puedes recuperarlo en Colección › Ver los quitados');});
+    }
     if(!d.original){
       item('Renombrar o cambiar categoría',()=>{
         const content=node('div'), title=node('label','Nombre'), category=node('label','Categoría');
