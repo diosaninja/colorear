@@ -63,10 +63,22 @@ function transaction(action,mode='readonly',storeName='drawings'){
 }
 // Safari en iPad a veces falla al guardar Blobs en IndexedDB ("Error preparing Blob").
 // Guardamos las imágenes como ArrayBuffer, que Safari almacena sin problemas.
+// Las imágenes se guardan como texto (base64): Safari lo acepta sin problemas
+// y la sincronización de Mi Agenda las sube como archivos aparte.
+function bytesToBase64(bytes){
+  let text='';
+  for(let i=0;i<bytes.length;i+=0x8000)text+=String.fromCharCode.apply(null,bytes.subarray(i,i+0x8000));
+  return btoa(text);
+}
+function base64ToBytes(text){
+  const raw=atob(text), bytes=new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+  return bytes;
+}
 async function encodeRecord(record){
   const out={};
   for(const [key,value] of Object.entries(record)){
-    out[key]=value instanceof Blob?{__blob:true,type:value.type,data:await value.arrayBuffer()}:value;
+    out[key]=value instanceof Blob?{__img:true,type:value.type,b64:bytesToBase64(new Uint8Array(await value.arrayBuffer()))}:value;
   }
   return out;
 }
@@ -74,10 +86,13 @@ function decodeRecord(record){
   if(!record)return record;
   const out={};
   for(const [key,value] of Object.entries(record)){
-    out[key]=value&&value.__blob?new Blob([value.data],{type:value.type}):value;
+    if(value&&value.__img)out[key]=new Blob([base64ToBytes(value.b64)],{type:value.type});
+    else if(value&&value.__blob)out[key]=new Blob([value.data],{type:value.type}); // formato antiguo
+    else out[key]=value;
   }
   return out;
 }
+const isLegacyRecord=record=>Object.values(record||{}).some(value=>value&&value.__blob);
 function storageMessage(error){
   const name=error?.name||'';
   if(name==='QuotaExceededError'||/quota|space|espacio/i.test(error?.message||''))
@@ -884,7 +899,9 @@ $('import').disabled=true;
   db=await openDB();
   if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{});
   [drawings,folders]=await Promise.all([transaction(store=>store.getAll()),transaction(store=>store.getAll(),'readonly','folders')]);
+  const legacy=drawings.filter(isLegacyRecord);
   drawings=drawings.map(decodeRecord);
+  for(const record of legacy){try{await put(decodeRecord(record));}catch(error){console.warn('No se pudo convertir',error);}}
   refreshFolders();
   $('manageCollections').disabled=false;
   $('import').disabled=false;
