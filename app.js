@@ -995,12 +995,20 @@ $('eyedrop').onclick=()=>{
   setComparison(false);
   setTool('eyedrop');
 };
-function loadCustomPalettes(){
+function loadOwnPalettes(){
   try{
     const data=JSON.parse(localStorage.getItem(paletteStorageKey)||'[]');
     return Array.isArray(data)?data.filter(palette=>palette&&typeof palette.id==='string'
       &&typeof palette.name==='string'&&Array.isArray(palette.colors)): [];
   }catch{return [];}
+}
+// Paletas compartidas con Mi Agenda (Lettering, Mi Libreta…): ../Mi-Agenda/paletas.js
+function sharedToLocal(list){return list.map(palette=>({id:palette.id,name:palette.name,colors:palette.colors.map(color=>color.hex)}));}
+function loadCustomPalettes(){
+  const own=loadOwnPalettes();
+  if(!window.Paletas)return own;
+  Paletas.migrate('colorear',own);
+  return sharedToLocal(Paletas.list());
 }
 function refreshPaletteOptions(selected=$('palette').value){
   $('palette').replaceChildren(...Object.keys(colors).map(name=>option(name)),
@@ -1009,8 +1017,22 @@ function refreshPaletteOptions(selected=$('palette').value){
   paintSwatches();
 }
 function storePalettes(next){
-  localStorage.setItem(paletteStorageKey,JSON.stringify(next));
   customPalettes=next;
+  if(!window.Paletas){localStorage.setItem(paletteStorageKey,JSON.stringify(next));return;}
+  const before=new Map(Paletas.list().map(palette=>[palette.id,palette]));
+  Paletas.setAll(next.map(palette=>{
+    const names=new Map((before.get(palette.id)?.colors||[]).map(color=>[color.hex,color.name]));
+    return {id:palette.id,name:palette.name,colors:palette.colors.map(hex=>{hex=hex.toLowerCase();return names.get(hex)?{hex,name:names.get(hex)}:{hex};})};
+  }));
+}
+if(window.Paletas)Paletas.onChange(list=>{customPalettes=sharedToLocal(list);refreshPaletteOptions();});
+function openPaletteCreator(){
+  if(!window.Paletas){toast('El creador de paletas necesita internet la primera vez que se abre.');return;}
+  Paletas.openCreator({base:$('color').value,onSave:palette=>{
+    customPalettes=sharedToLocal(Paletas.list());
+    refreshPaletteOptions(palette.id);
+    toast('Paleta «'+palette.name+'» guardada en todas tus apps');
+  }});
 }
 const paletteFile=Object.assign(document.createElement('input'),{type:'file',accept:'.json,application/json',hidden:true});
 document.body.append(paletteFile);
@@ -1060,7 +1082,7 @@ paletteFile.onchange=async()=>{
 function managePalettes(){
   if(!customPalettes.length){
     const empty=node('div');
-    empty.append(node('p','Aún no tienes paletas propias. Elige un color y toca ＋ junto a los colores para crear una, o importa un archivo de paletas.'),paletteTransfer());
+    empty.append(node('p','Aún no tienes paletas propias. Usa el Creador de paletas, elige un color y toca ＋ junto a los colores, o importa un archivo de paletas.'),paletteTransfer());
     showDialog('Mis paletas',empty,null,null);
     return;
   }
@@ -1123,6 +1145,7 @@ function managePalettes(){
   });
 }
 $('managePalettes').onclick=()=>{if(active&&!stroke)managePalettes();};
+$('paletteCreator').onclick=()=>{if(active&&!stroke)openPaletteCreator();};
 $('saveColor').onclick=()=>{
   if(!active||stroke)return;
   const hex=$('color').value;
@@ -1155,8 +1178,7 @@ $('saveColor').onclick=()=>{
     const next=customPalettes.some(palette=>palette.id===updated.id)
       ?customPalettes.map(palette=>palette.id===updated.id?updated:palette)
       :[...customPalettes,updated];
-    localStorage.setItem(paletteStorageKey,JSON.stringify(next));
-    customPalettes=next;
+    storePalettes(next);
     refreshPaletteOptions(updated.id);
     toast('Color guardado en '+updated.name);
   });
